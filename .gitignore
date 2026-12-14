@@ -1,0 +1,7 @@
+# Secretos locales
+infra/.env
+infra/seaweedfs/s3.json
+
+# Archivos de clientes: nunca en Git (viven en la bodega)
+/archivos/
+/uploads/

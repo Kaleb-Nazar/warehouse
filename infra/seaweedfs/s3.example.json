@@ -1,0 +1,20 @@
+{
+    "identities":  [
+                       {
+                           "actions":  [
+                                           "Admin",
+                                           "Read",
+                                           "Write",
+                                           "List",
+                                           "Tagging"
+                                       ],
+                           "name":  "admin",
+                           "credentials":  [
+                                               {
+                                                   "secretKey":  "cambia-este-secreto",
+                                                   "accessKey":  "cambia-esta-llave"
+                                               }
+                                           ]
+                       }
+                   ]
+}
