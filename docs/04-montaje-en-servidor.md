@@ -1,6 +1,6 @@
 # Montaje en el servidor
 
-Guía para el servidor de IONOS (Debian 10 + Plesk). **Todavía no se ha ejecutado**: lo probado en local está en [02-decisiones.md](02-decisiones.md). Reemplazar `tudominio.com`.
+Guía para el servidor de IONOS (Debian 10 + Plesk). El 2026-12-30 se montó en `warehouse.atomo-apps.com` y `archivos.atomo-apps.com` con la variante sin Docker (ver abajo). Reemplazar `tudominio.com`.
 
 ## Antes de empezar
 
@@ -24,6 +24,16 @@ En `.env`: llaves de administrador nuevas (`openssl rand -hex 20`), `RUSTFS_DATA
 docker compose up -d
 docker compose ps        # debe decir "healthy"
 ```
+
+### Variante sin Docker (la que está en uso)
+
+El servidor no tiene Docker. RustFS corre como binario `musl` con el usuario del sitio, sin root:
+
+1. Crear una carpeta privada (`chmod 700`) fuera de la raíz web, con `data/`, `logs/` y `rustfs.env` (permisos 600).
+2. Descargar `rustfs-linux-x86_64-musl-v1.0.7.zip` de los releases oficiales de RustFS, comprobar su SHA-256 y dejar el binario en `motor-1.0.7/`.
+3. Copiar [infra/sin-docker/motor.sh](../infra/sin-docker/motor.sh) y agregarlo al cron, cada minuto.
+
+El disco del servidor es mecánico: con 32 subidas a la vez se satura y RustFS responde 503. Con 8 trabaja bien.
 
 ## 2. API pública
 
