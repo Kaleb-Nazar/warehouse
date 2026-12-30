@@ -1,7 +1,7 @@
-# Bodega de prueba: los dos motores candidatos, lado a lado.
+# Bodega de archivos. Motor elegido: RustFS en modo un disco (ver docs/02-decisiones.md).
 # Uso:  cd infra; copy .env.example .env; docker compose up -d
-# Solo RustFS:    docker compose up -d rustfs
-# Solo SeaweedFS: docker compose up -d seaweedfs
+# SeaweedFS quedo como alternativa, apagado por defecto:
+#       docker compose --profile seaweedfs up -d
 name: warehouse
 
 services:
@@ -11,37 +11,46 @@ services:
     environment:
       RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?define RUSTFS_ACCESS_KEY en infra/.env}
       RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?define RUSTFS_SECRET_KEY en infra/.env}
-      # 4 volumenes: el versionado de RustFS requiere erasure coding (minimo 4 discos).
-      RUSTFS_VOLUMES: /data/rustfs{0...3}
-      # En local los 4 volumenes estan en el mismo disco; RustFS lo rechaza salvo con esta bandera.
-      # En produccion (RAID 1 = un solo dispositivo logico) habra que decidir: ver docs/02-decisiones.md
-      RUSTFS_UNSAFE_BYPASS_DISK_CHECK: ${RUSTFS_UNSAFE_BYPASS_DISK_CHECK:-false}
+      # Un solo disco: en el servidor el RAID 1 ya es el espejo.
+      RUSTFS_VOLUMES: /data
       RUSTFS_ADDRESS: ":9000"
-      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ENABLE: ${RUSTFS_CONSOLE_ENABLE:-true}
       RUSTFS_CONSOLE_ADDRESS: ":9001"
-      RUSTFS_CORS_ALLOWED_ORIGINS: "*"
+      # Sitios desde los que un navegador puede subir directo (en produccion, la direccion del panel).
+      RUSTFS_CORS_ALLOWED_ORIGINS: ${RUSTFS_CORS_ALLOWED_ORIGINS:-*}
     ports:
-      - "${RUSTFS_API_PORT:-9000}:9000"   # API S3
-      - "${RUSTFS_CONSOLE_PORT:-9001}:9001" # consola web
+      # Solo escucha en la propia maquina; hacia afuera se publica con nginx y HTTPS.
+      - "${BIND_ADDRESS:-127.0.0.1}:${RUSTFS_API_PORT:-9000}:9000"     # API S3
+      - "${BIND_ADDRESS:-127.0.0.1}:${RUSTFS_CONSOLE_PORT:-9001}:9001" # consola web
     volumes:
-      # Un solo volumen; RustFS crea dentro las 4 carpetas (rustfs0..3).
-      - rustfs:/data
+      # En local, volumen de Docker. En el servidor, una carpeta: RUSTFS_DATA=/var/warehouse/data
+      - ${RUSTFS_DATA:-rustfs_single}:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
 
   seaweedfs:
     image: chrislusf/seaweedfs:${SEAWEEDFS_TAG:-4.57}
+    profiles: ["seaweedfs"]
     restart: unless-stopped
     command: >
       server -dir=/data -ip=seaweedfs -ip.bind=0.0.0.0
       -master.volumeSizeLimitMB=1024
       -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
     ports:
-      - "${SEAWEEDFS_S3_PORT:-8333}:8333"      # API S3
-      - "${SEAWEEDFS_MASTER_PORT:-9333}:9333"  # UI del master
-      - "${SEAWEEDFS_FILER_PORT:-8888}:8888"   # UI del filer (explorador)
+      - "${BIND_ADDRESS:-127.0.0.1}:${SEAWEEDFS_S3_PORT:-8333}:8333"      # API S3
+      - "${BIND_ADDRESS:-127.0.0.1}:${SEAWEEDFS_MASTER_PORT:-9333}:9333"  # UI del master
+      - "${BIND_ADDRESS:-127.0.0.1}:${SEAWEEDFS_FILER_PORT:-8888}:8888"   # UI del filer (explorador)
     volumes:
       - seaweedfs:/data
       - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
 
 volumes:
-  rustfs:
+  rustfs_single:
   seaweedfs:

@@ -3,6 +3,7 @@
 namespace App\Services\Warehouse;
 
 use Aws\S3\Exception\S3Exception;
+use Aws\S3\MultipartCopy;
 use Aws\S3\S3Client;
 use InvalidArgumentException;
 
@@ -12,6 +13,11 @@ use InvalidArgumentException;
  */
 class Warehouse
 {
+    /** S3 acepta como maximo 10,000 partes por archivo. */
+    public const MAX_PARTS = 10000;
+
+    private const MIN_PART_SIZE = 16 * 1024 * 1024;
+
     private S3Client $client;
 
     private S3Client $presigner;
@@ -54,7 +60,9 @@ class Warehouse
             // Los motores no implementan los checksums CRC nuevos del SDK en todos los casos.
             'request_checksum_calculation' => 'when_required',
             'response_checksum_validation' => 'when_required',
-            'http' => ['connect_timeout' => 5, 'timeout' => 120],
+            // Con mucha carga RustFS responde 503 y pide reintentar.
+            'retries' => ['mode' => 'standard', 'max_attempts' => 8],
+            'http' => ['connect_timeout' => 5, 'timeout' => 600],
         ]);
     }
 
@@ -93,7 +101,7 @@ class Warehouse
         return $this->client->getBucketVersioning(['Bucket' => $bucket])['Status'] ?? 'Off';
     }
 
-    /** Regla de ciclo de vida: borra versiones viejas (no la actual) despues de N dias. */
+    /** Conserva siempre las ultimas N versiones viejas; las que sobran se borran a los X dias. */
     public function applyVersionRules(string $bucket, int $days, int $keepNewest): bool
     {
         try {
@@ -107,6 +115,8 @@ class Warehouse
                         'NoncurrentDays' => $days,
                         'NewerNoncurrentVersions' => $keepNewest,
                     ],
+                    // Subidas por partes que alguien empezo y nunca termino.
+                    'AbortIncompleteMultipartUpload' => ['DaysAfterInitiation' => 7],
                 ]]],
             ]);
 
@@ -139,18 +149,20 @@ class Warehouse
     // ---------- Objetos y versiones ----------
 
     /** Lista "carpetas" y archivos actuales bajo un prefijo. */
-    public function browse(string $bucket, string $prefix = ''): array
+    public function browse(string $bucket, string $prefix = '', ?string $continue = null): array
     {
-        $res = $this->client->listObjectsV2([
+        $res = $this->client->listObjectsV2(array_filter([
             'Bucket' => $bucket,
             'Prefix' => $prefix,
             'Delimiter' => '/',
             'MaxKeys' => 1000,
-        ]);
+            'ContinuationToken' => $continue,
+        ], fn ($v) => $v !== null));
 
         return [
             'folders' => array_map(fn ($p) => $p['Prefix'], $res['CommonPrefixes'] ?? []),
             'files' => $res['Contents'] ?? [],
+            'next' => ($res['IsTruncated'] ?? false) ? $res['NextContinuationToken'] : null,
         ];
     }
 
@@ -178,6 +190,20 @@ class Warehouse
     /** Restaurar = copiar la version vieja encima; queda como version nueva y no se pierde nada. */
     public function restoreVersion(string $bucket, string $key, string $versionId): string
     {
+        $head = $this->client->headObject(['Bucket' => $bucket, 'Key' => $key, 'VersionId' => $versionId]);
+        if ($head['ContentLength'] > 256 * 1024 * 1024) {
+            // Una copia grande en una sola peticion se puede cortar por tiempo (y S3 la prohibe arriba de 5 GB).
+            $res = (new MultipartCopy($this->client, ['source_bucket' => $bucket, 'source_key' => $key, 'source_version_id' => $versionId], [
+                'bucket' => $bucket,
+                'key' => $key,
+                'source_metadata' => $head,
+                'part_size' => self::partSize((int) $head['ContentLength']),
+                'params' => ['ContentType' => $head['ContentType'], 'Metadata' => $head['Metadata'] ?? []],
+            ]))->copy();
+
+            return (string) ($res['VersionId'] ?? '');
+        }
+
         $res = $this->client->copyObject([
             'Bucket' => $bucket,
             'Key' => $key,
@@ -230,6 +256,66 @@ class Warehouse
         }
 
         return compact('bytes', 'objects', 'versions');
+    }
+
+    // ---------- Subida por partes ----------
+
+    /** Tamano de parte: 16 MB, o mas si el archivo no cabria en 10,000 partes. */
+    public static function partSize(int $size): int
+    {
+        $mb = 1024 * 1024;
+
+        return max(self::MIN_PART_SIZE, (int) ceil($size / self::MAX_PARTS / $mb) * $mb);
+    }
+
+    public function startMultipart(string $bucket, string $key, ?string $contentType = null): string
+    {
+        return $this->client->createMultipartUpload([
+            'Bucket' => $bucket,
+            'Key' => $key,
+            'ContentType' => $contentType ?: 'application/octet-stream',
+        ])['UploadId'];
+    }
+
+    /** Partes que el motor ya tiene guardadas; null si la subida ya no existe. */
+    public function uploadedParts(string $bucket, string $key, string $uploadId): ?array
+    {
+        $parts = [];
+        try {
+            foreach ($this->client->getPaginator('ListParts', ['Bucket' => $bucket, 'Key' => $key, 'UploadId' => $uploadId]) as $page) {
+                foreach ($page['Parts'] ?? [] as $p) {
+                    $parts[] = ['PartNumber' => (int) $p['PartNumber'], 'ETag' => $p['ETag'], 'Size' => (int) $p['Size']];
+                }
+            }
+        } catch (S3Exception $e) {
+            if ($e->getAwsErrorCode() === 'NoSuchUpload' || $e->getStatusCode() === 404) {
+                return null;
+            }
+            throw $e;
+        }
+
+        return $parts;
+    }
+
+    public function presignedPart(string $bucket, string $key, string $uploadId, int $part): string
+    {
+        $cmd = $this->presigner->getCommand('UploadPart', [
+            'Bucket' => $bucket, 'Key' => $key, 'UploadId' => $uploadId, 'PartNumber' => $part,
+        ]);
+
+        return (string) $this->presigner->createPresignedRequest($cmd, '+'.config('warehouse.presign_minutes').' minutes')->getUri();
+    }
+
+    public function completeMultipart(string $bucket, string $key, string $uploadId, array $parts): string
+    {
+        $res = $this->client->completeMultipartUpload([
+            'Bucket' => $bucket,
+            'Key' => $key,
+            'UploadId' => $uploadId,
+            'MultipartUpload' => ['Parts' => array_map(fn ($p) => ['PartNumber' => $p['PartNumber'], 'ETag' => $p['ETag']], $parts)],
+        ]);
+
+        return (string) ($res['VersionId'] ?? '');
     }
 
     // ---------- Enlaces temporales ----------

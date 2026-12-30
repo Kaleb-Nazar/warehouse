@@ -18,12 +18,21 @@ return [
     // Limite de espacio por defecto para un cliente nuevo
     'default_quota_gb' => (int) env('WAREHOUSE_DEFAULT_QUOTA_GB', 15),
 
-    // Reglas de versiones (decision pendiente #2; valores de la recomendacion)
+    // Reglas de versiones (recomendacion del plan, decision #2)
     'max_versions' => (int) env('WAREHOUSE_MAX_VERSIONS', 10),
     'version_days' => (int) env('WAREHOUSE_VERSION_DAYS', 90),
 
     // Prefijo para nombres de bucket de clientes
     'bucket_prefix' => env('WAREHOUSE_BUCKET_PREFIX', 'cli-'),
+
+    // Respaldos: carpeta destino (de preferencia montada desde otro equipo) y dias que se conservan
+    'backup_path' => env('WAREHOUSE_BACKUP_PATH'),
+    'backup_days' => (int) env('WAREHOUSE_BACKUP_DAYS', 90),
+
+    // Avisos: correo, y carpeta de datos del motor para vigilar el espacio libre
+    'alert_email' => env('WAREHOUSE_ALERT_EMAIL'),
+    'data_path' => env('WAREHOUSE_DATA_PATH'),
+    'min_free_gb' => (int) env('WAREHOUSE_MIN_FREE_GB', 50),
 
     'engines' => [
         'rustfs' => [

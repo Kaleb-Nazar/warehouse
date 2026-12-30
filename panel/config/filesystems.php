@@ -60,15 +60,15 @@ return [
             'report' => false,
         ],
 
-        // Disco de ejemplo para proyectos Laravel que usan la bodega (Storage::disk('warehouse')).
-        // Apunta al motor activo; el bucket se fija con WAREHOUSE_BUCKET.
+        // Disco para copiar tal cual a cualquier proyecto Laravel (ver docs/03-conectar-un-proyecto.md).
+        // El panel no lo usa: el entra con la llave de administrador.
         'warehouse' => [
             'driver' => 's3',
-            'key' => env(strtoupper(env('WAREHOUSE_ENGINE', 'rustfs')).'_ACCESS_KEY'),
-            'secret' => env(strtoupper(env('WAREHOUSE_ENGINE', 'rustfs')).'_SECRET_KEY'),
+            'key' => env('WAREHOUSE_KEY'),
+            'secret' => env('WAREHOUSE_SECRET'),
             'region' => env('WAREHOUSE_REGION', 'us-east-1'),
             'bucket' => env('WAREHOUSE_BUCKET'),
-            'endpoint' => env(strtoupper(env('WAREHOUSE_ENGINE', 'rustfs')).'_ENDPOINT'),
+            'endpoint' => env('WAREHOUSE_ENDPOINT'),
             'use_path_style_endpoint' => true,
             'throw' => true,
             'report' => false,

@@ -2,6 +2,9 @@
 @section('title', 'Clientes')
 @php($gb = fn ($b) => number_format($b / 1024 ** 3, 2).' GB')
 @section('content')
+@if ($problems)
+<div class="flash error">@foreach ($problems as $p)<div>{{ $p }}</div>@endforeach</div>
+@endif
 <div class="card">
     <h1>Clientes</h1>
     <table>
@@ -39,8 +42,8 @@
                 <option value="{{ $e }}" @selected($e === config('warehouse.engine'))>{{ $e }}</option>
             @endforeach
         </select>
-        <button class="primary">Crear bucket</button>
+        <button class="primary">Crear cliente</button>
     </form>
-    <p class="muted">Crea un bucket privado con versiones activas y la regla de versiones viejas ({{ config('warehouse.max_versions') }} versiones, {{ config('warehouse.version_days') }} dias).</p>
+    <p class="muted">Crea un bucket privado con su propia llave. Conserva las ultimas {{ config('warehouse.max_versions') }} versiones de cada archivo; las demas se borran a los {{ config('warehouse.version_days') }} dias.</p>
 </div>
 @endsection

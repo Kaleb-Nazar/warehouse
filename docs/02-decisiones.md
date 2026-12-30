@@ -1,6 +1,51 @@
-# Warehouse: decisiones del arranque
+# Warehouse: decisiones
 
-Decisiones tomadas al montar el proyecto en local (10 de diciembre de 2026). Todas son ajustables; las marcadas **[Decker]** necesitan tu visto bueno.
+## Estado al 30 de diciembre de 2026
+
+Funciona completo en local. Falta montarlo en el servidor: ver [04-montaje-en-servidor.md](04-montaje-en-servidor.md).
+
+| Tema | Decisión | Por qué |
+|---|---|---|
+| Motor | **RustFS 1.0.7 en modo un disco**. SeaweedFS queda apagado como alternativa (`--profile seaweedfs`). **[Decker]** se puede cambiar. | El servidor tiene RAID 1, que se ve como un solo disco. RustFS trae API para llaves y límites. |
+| Llaves | Una por cliente, limitada a su bucket. El secreto se muestra una vez y no se guarda. | Si se filtra, no permite borrar versiones ni ver a otros clientes. |
+| Límite de espacio | Lo aplica el motor, contando versiones, también en subidas por partes. | Antes solo lo revisaba el panel. |
+| Subidas desde el panel | Arriba de 16 MB, por partes, con reintentos; se retoman aunque se cierre la página. | Un corte ya no obliga a empezar de cero. |
+| Respaldos | Incrementales, propios (`warehouse:backup`), con versiones y verificación de cada archivo. | No se deben copiar los archivos internos de RustFS mientras corre. |
+| Base del panel | SQLite también en producción, incluida en el respaldo. **[Decker]** | Es un panel interno con pocos usuarios; PostgreSQL no aporta nada todavía. |
+
+### Ensayo de carga (local, Docker Desktop en Windows)
+
+7,111 archivos generados, 24.16 GB: uno de 5 GB, diez de 500 MB, cien de 50 MB y 7,000 de hasta 7 MB, con acentos, eñes y espacios en los nombres.
+
+| Paso | Tiempo | Resultado |
+|---|---|---|
+| Importar y verificar | 9 min 44 s (42 MB/s) | 7,111 bien, 0 errores |
+| Repetir la importación | 1 min 17 s | 0 por subir |
+| Respaldo completo | 6 min 11 s | 7,111 versiones |
+| Segundo respaldo | 2 s | 0 nuevas |
+| Borrar el bucket y restaurarlo | 10 min 14 s | 7,111 versiones, idénticas al origen |
+
+RustFS llegó a usar 2.8 GB de RAM.
+
+### Comportamientos de RustFS que conviene conocer
+
+- La primera escritura después de fijar un límite responde `503 SlowDown`. El alta ya la provoca para que no le toque a un proyecto. Bajo mucha carga también responde 503; los SDK de S3 reintentan solos.
+- La regla de versiones conserva siempre las 10 anteriores más recientes; las demás se borran a los 90 días. O sea, se cumplen las dos condiciones, no una u otra.
+
+### Sin comprobar todavía
+
+- Que RustFS **ejecute** la regla de versiones viejas (la acepta, pero hay que esperar días para verla actuar). Mientras tanto, el espacio usado se ve en el panel.
+- La configuración de nginx y Plesk: está escrita según la documentación de RustFS, pero no se ha probado con nginx.
+- Velocidad y consumo en el servidor real.
+- Copias ligeras WebP (decisión #9): sin hacer.
+
+---
+
+# Arranque (10 de diciembre de 2026)
+
+Lo de abajo es el registro original; donde no coincida, vale lo de arriba.
+
+Decisiones tomadas al montar el proyecto en local.
 
 ## Lo que se montó
 

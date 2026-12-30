@@ -35,6 +35,12 @@ class Client extends Model
         return $this->status === 'blocked';
     }
 
+    /** Solo RustFS tiene API de administracion implementada (llaves y limites en el motor). */
+    public function supportsKeys(): bool
+    {
+        return $this->engine === 'rustfs';
+    }
+
     public function usagePercent(): float
     {
         return $this->quota_bytes > 0 ? round($this->used_bytes * 100 / $this->quota_bytes, 1) : 0;
